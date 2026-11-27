@@ -1,6 +1,6 @@
 #!/bin/bash
 # Fake `zfs` for tests. State lives in $ZFSMOCK:
-#   datasets   name<TAB>mountpoint<TAB>available-bytes
+#   datasets   name<TAB>mountpoint<TAB>available-bytes[<TAB>usedbysnapshots-bytes]
 #   snapshots  dataset@snap<TAB>creation-epoch
 #   calls.log  every invocation, in order
 set -u
@@ -38,7 +38,11 @@ case $cmd in
       t=${positional[0]-}
       awk -F'\t' -v n="$t" 'n=="" || index($1, n"@")==1 {print $1}' "$S"; exit 0
     fi
-    [[ ${#positional[@]} -eq 0 ]] && { cut -f1 "$D"; exit 0; }
+    if [[ ${#positional[@]} -eq 0 ]]; then
+      if [[ $fields == name,usedbysnapshots ]]; then awk -F'\t' '{printf "%s\t%s\n", $1, ($4 == "" ? 0 : $4)}' "$D"
+      else cut -f1 "$D"; fi
+      exit 0
+    fi
     n=${positional[0]}
     ds_exists "$n" || { echo "cannot open '$n': dataset does not exist" >&2; exit 1; }
     if [[ $recursive -eq 0 ]]; then echo "$n"; exit 0; fi

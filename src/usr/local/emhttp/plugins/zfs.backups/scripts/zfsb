@@ -15,6 +15,7 @@
 #    zfsb conflicts                        list other tools managing the same datasets
 #    zfsb cron                             rewrite the cron file from job configs
 #    zfsb status                           print last-run status of every job (JSON)
+#    zfsb space [--json]                   space held by snapshots, per dataset / job / total
 # =============================================================================
 set -o pipefail
 shopt -s nullglob
@@ -948,6 +949,44 @@ cmd_status() {
   echo "]"
 }
 
+# Space held by snapshots: each dataset's usedbysnapshots, i.e. what deleting all
+# of its snapshots would free. Unlike a single snapshot's USED, this includes
+# blocks that several snapshots share (e.g. files deleted after the last two
+# snapshots were taken). Reads one dataset-level property, never lists snapshots.
+cmd_space() {
+  local fmt=text; [[ ${1-} == --json ]] && fmt=json
+  local -A held=()
+  local n u id ds
+  while IFS=$'\t' read -r n u; do held[$n]=$u; done < <(zfs list -H -p -o name,usedbysnapshots -t filesystem,volume)
+  local rows
+  rows=$(for id in $(job_ids); do
+    load_job "$id"
+    while IFS= read -r ds; do
+      [[ -n $ds ]] && printf '%s\t%s\t%s\t%s\t%s\n' "$id" "$JOB_NAME" "$(jget ENABLED yes)" "$ds" "${held[$ds]:-0}"
+    done < <(expand_job_datasets)
+  done)
+  local json
+  json=$(jq -Rs '
+    split("\n") | map(select(length > 0) | split("\t"))
+    | group_by(.[0])
+    | map({ id: .[0][0], name: .[0][1], enabled: (.[0][2] == "yes"),
+            total: (map(.[4] | tonumber) | add),
+            datasets: (map({ name: .[3], bytes: (.[4] | tonumber) }) | sort_by(-.bytes, .name)) })
+    | sort_by(.name)
+    | { jobs: ., total: (map(.total) | add // 0) }' <<< "$rows")
+  if [[ $fmt == json ]]; then echo "$json"; return 0; fi
+  jq -r '
+    def h: if . >= 1099511627776 then "\(. / 1099511627776 * 100 | round / 100) TiB"
+           elif . >= 1073741824 then "\(. / 1073741824 * 10 | round / 10) GiB"
+           elif . >= 1048576 then "\(. / 1048576 * 10 | round / 10) MiB"
+           elif . >= 1024 then "\(. / 1024 | round) KiB" else "\(.) B" end;
+    (.jobs[] | "\(.name)  (\(.total | h))",
+               (.datasets[] | select(.bytes > 0) | "  \(.bytes | h | . + " " * (12 - length))\(.name)"),
+               (([.datasets[] | select(.bytes == 0)] | length) as $z | if $z > 0 then "  (\($z) more holding nothing)" else empty end),
+               ""),
+    "Total held by snapshots: \(.total | h)"' <<< "$json"
+}
+
 main() {
   DRY_RUN=no
   local cmd="${1-}"; shift || true
@@ -960,7 +999,8 @@ main() {
     conflicts) cmd_conflicts ;;
     cron)      cmd_cron ;;
     status)    cmd_status ;;
-    ""|-h|--help|help) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//' ;;
+    space)     cmd_space "$@" ;;
+    ""|-h|--help|help) sed -n '2,/^# ====/{/^# ====/d;p;}' "$0" | sed 's/^# \{0,1\}//' ;;
     *) die "unknown command '$cmd' (try: zfsb help)" ;;
   esac
 }

@@ -33,6 +33,9 @@ It replaces this common combination:
 - **Safe by design.** It refuses to run when two jobs would manage the same dataset, warns when another tool
   (ZFS Buddy Backup, the Sanoid plugin, old scripts) manages the same datasets, and offers a dry run and a
   read-only *Preview* for every job.
+- **Space held by snapshots** per dataset, per job and in total: what deleting a dataset's snapshots would free,
+  including space several snapshots share. That shared space never shows in a single snapshot's USED column, so a
+  big delete can look like it "went nowhere" in ZFS Master while you keep more than one snapshot.
 - Unraid notifications, per-job logs, and the last result of each job kept across reboots.
 
 ## Install
@@ -90,6 +93,7 @@ zfsb convert [--dry-run]     run the folder -> dataset converter
 zfsb validate                check every job's settings
 zfsb conflicts               list other tools managing the same datasets
 zfsb status                  last result of every job (JSON)
+zfsb space [--json]          space held by snapshots, per dataset / job / total
 ```
 
 ## Files
@@ -107,7 +111,7 @@ Uninstalling removes the plugin and its schedules but keeps your job settings an
 ## Development
 
 ```
-bash tests/run-tests.sh      # 136 checks, real sanoid against a fake zfs - needs Linux, bash 5, perl deps
+bash tests/run-tests.sh      # 149 checks, real sanoid against a fake zfs - needs Linux, bash 5, perl deps
 ./build.sh [version]         # builds packages/*.txz and stamps version + MD5 into zfs.backups.plg
 ```
 

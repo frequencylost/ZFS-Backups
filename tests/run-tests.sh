@@ -490,6 +490,35 @@ test_conflicts_ignore_inactive_leftovers() {
   eq "scheduled script that doesn't run sanoid is ignored" "No conflicts found." "$(cf)"
 }
 
+# set_held <dataset> <bytes>  - the dataset's usedbysnapshots in the fake zfs
+set_held() { awk -F'\t' -v OFS='\t' -v n="$1" -v b="$2" '$1==n{$4=b} 1' "$ZFSMOCK/datasets" > "$ZFSMOCK/d" && mv "$ZFSMOCK/d" "$ZFSMOCK/datasets"; }
+
+test_space_per_dataset_job_and_total() {
+  add_ds pool/appdata; add_ds pool/appdata/plex; add_ds pool/appdata/sonarr; add_ds pool/appdata/tmp; add_ds disk4/MOVIES
+  set_held pool/appdata 1024; set_held pool/appdata/plex 5368709120; set_held pool/appdata/tmp 999999
+  set_held disk4/MOVIES 345107070976
+  job apps NAME=Appdata DATASETS=pool/appdata RECURSIVE=yes EXCLUDE=pool/appdata/tmp DAILY=7
+  job media NAME=Media DATASETS=disk4/MOVIES DAILY=2
+  local j; j=$(zfsb space --json)
+  eq "grand total" $((1024 + 5368709120 + 345107070976)) "$(jq .total <<< "$j")"
+  eq "appdata job total excludes the excluded child" $((1024 + 5368709120)) "$(jq '.jobs[] | select(.id=="apps") | .total' <<< "$j")"
+  eq "media job total" 345107070976 "$(jq '.jobs[] | select(.id=="media") | .total' <<< "$j")"
+  eq "datasets sorted largest first" "pool/appdata/plex" "$(jq -r '.jobs[] | select(.id=="apps") | .datasets[0].name' <<< "$j")"
+  eq "datasets holding nothing are still listed" 0 "$(jq '.jobs[] | select(.id=="apps") | .datasets[] | select(.name=="pool/appdata/sonarr") | .bytes' <<< "$j")"
+  ok "excluded child not listed" bash -c "! jq -e '.jobs[].datasets[] | select(.name==\"pool/appdata/tmp\")' <<< '$j'"
+  local t; t=$(zfsb space)
+  ok "text: job header with total" has "$t" "Media  (321.4 GiB)"
+  ok "text: per-dataset line" has "$t" "5 GiB       pool/appdata/plex"
+  ok "text: zero datasets summarized" has "$t" "(1 more holding nothing)"
+  ok "text: grand total" has "$t" "Total held by snapshots: 326.4 GiB"
+  ok "never lists snapshots (keeps disks asleep)" bash -c "! grep -q 'zfs list.*-t snapshot' '$ZFSMOCK/calls.log'"
+}
+
+test_help_lists_space_command() {
+  ok "help shows space command" bash -c "bash '$ENGINE' help | grep -q 'zfsb space'"
+  ok "help does not leak code" bash -c "! bash '$ENGINE' help | grep -q 'set -o pipefail'"
+}
+
 test_plan_is_read_only() {
   add_ds pool/appdata; add_snap pool/appdata daily $((86400*9))
   job apps DATASETS=pool/appdata DAILY=1 REPL_METHOD=zfs REPL_TARGET=backup/x
@@ -530,6 +559,8 @@ t convert_failure_in_job_is_warning        test_convert_failure_in_job_is_warnin
 t cron_generation                          test_cron_generation
 t conflicts_detects_other_sanoid_configs   test_conflicts_detects_other_sanoid_configs
 t conflicts_ignore_inactive_leftovers      test_conflicts_ignore_inactive_leftovers
+t space_per_dataset_job_and_total         test_space_per_dataset_job_and_total
+t help_lists_space_command                 test_help_lists_space_command
 t plan_is_read_only                        test_plan_is_read_only
 
 echo

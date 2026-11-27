@@ -11,10 +11,19 @@ Markdown="false"
   normally. Snapshots with other names (for example ones made in ZFS Master) are never touched.</p>
 
   <table class="zb" id="zb-table">
-    <thead><tr><th>Job</th><th>Datasets</th><th>Keep</th><th>Schedule</th><th>Replication</th><th>Last run</th><th></th></tr></thead>
-    <tbody><tr><td colspan="7" class="muted">Loading…</td></tr></tbody>
+    <thead><tr><th>Job</th><th>Datasets</th><th>Keep</th><th>Schedule</th><th>Replication</th><th>Snapshots hold</th><th>Last run</th><th></th></tr></thead>
+    <tbody><tr><td colspan="8" class="muted">Loading…</td></tr></tbody>
   </table>
   <input type="button" value="Add job" id="zb-add">
+
+  <div class="panel" id="zb-space">
+    <h3>Space held by snapshots <span class="muted" id="zb-space-total" style="font-weight: normal"></span></h3>
+    <p class="muted" style="margin-top: 0">What deleting all of a dataset's snapshots would free, including data that
+    several snapshots share. That shared data, such as files deleted since the last two snapshots, doesn't show in any
+    single snapshot's USED column in ZFS Master.</p>
+    <div id="zb-space-jobs" class="muted">Loading…</div>
+    <p><input type="button" value="Refresh" id="zb-space-refresh"> <span class="muted" id="zb-space-when"></span></p>
+  </div>
 
   <div class="panel hidden" id="zb-output">
     <h3 id="zb-output-title">Preview</h3>
@@ -146,7 +155,7 @@ Markdown="false"
 
 <script>
 (function () {
-  var jobs = [], timer = null;
+  var jobs = [], timer = null, space = null, wasBusy = false;
   var DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
   var DEFAULTS = { NAME: '', ENABLED: 'yes', RECURSIVE: 'yes', DATASETS: '', EXCLUDE: '', HOURLY: 0, DAILY: 7, WEEKLY: 4,
     MONTHLY: 3, YEARLY: 0, SCHEDULE: 'daily', SCHEDULE_TIME: '00:30', SCHEDULE_DOW: '0', SCHEDULE_CRON: '', WAKE_DISKS: 'yes',
@@ -193,7 +202,7 @@ Markdown="false"
   function render() {
     var $tb = $('#zb-table tbody').empty();
     if (!jobs.length) {
-      $tb.append('<tr><td colspan="7" class="muted">No jobs yet. Click <b>Add job</b> to create one, ' +
+      $tb.append('<tr><td colspan="8" class="muted">No jobs yet. Click <b>Add job</b> to create one, ' +
         'for example one for appdata (long retention) and one for media (a day or two).</td></tr>');
       return;
     }
@@ -205,6 +214,7 @@ Markdown="false"
         $('<td>').html(keepText(c)),
         $('<td>').html(off ? '<span class="muted">—</span>' : schedText(c)),
         $('<td>').html(replText(c)),
+        $('<td>').html(heldText(j.id)),
         $('<td>').html(statusHtml(j)),
         $('<td class="actions">')
       );
@@ -219,12 +229,57 @@ Markdown="false"
     });
   }
 
+  // ------------------------------------------------------------- snapshot space
+  function heldText(id) {
+    if (!space) return '<span class="muted">…</span>';
+    var s = (space.jobs || []).filter(function (x) { return x.id === id; })[0];
+    return s ? '<b>' + ZFSB.size(s.total) + '</b>' : '<span class="muted">—</span>';
+  }
+
+  function renderSpace() {
+    var $box = $('#zb-space-jobs').empty().removeClass('muted');
+    $('#zb-space-total').text(space ? '— ' + ZFSB.size(space.total) + ' in total' : '');
+    if (!space || !(space.jobs || []).length) { $box.addClass('muted').text('No jobs yet.'); return; }
+    space.jobs.forEach(function (sj) {
+      var held = sj.datasets.filter(function (d) { return d.bytes > 0; });
+      var empty = sj.datasets.length - held.length;
+      var $d = $('<details>').prop('open', sj.datasets.length <= 12).css('margin', '6px 0');
+      $('<summary>').css('cursor', 'pointer').html('<b>' + ZFSB.esc(sj.name) + '</b> — ' + ZFSB.size(sj.total) +
+        ' <span class="muted">(' + sj.datasets.length + ' dataset' + (sj.datasets.length === 1 ? '' : 's') +
+        (sj.enabled ? '' : ', job disabled') + ')</span>').appendTo($d);
+      var $t = $('<table class="zb">').css('margin', '4px 0 8px');
+      held.forEach(function (d) {
+        var pct = sj.total ? Math.max(1, Math.round(d.bytes / sj.total * 100)) : 0;
+        $('<tr>').append(
+          $('<td>').css('width', '45%').html('<code>' + ZFSB.esc(d.name) + '</code>'),
+          $('<td>').css({ width: '110px', textAlign: 'right', fontWeight: 600 }).text(ZFSB.size(d.bytes)),
+          $('<td>').append($('<div>').css({ height: '8px', width: pct + '%', borderRadius: '4px', background: 'var(--zb-info)' }))
+        ).appendTo($t);
+      });
+      if (!held.length) $('<tr>').append($('<td class="muted">').text('Snapshots of these datasets hold no extra space right now.')).appendTo($t);
+      else if (empty) $('<tr>').append($('<td class="muted" colspan="3">').text(empty + ' more dataset' + (empty === 1 ? '' : 's') + ' holding nothing')).appendTo($t);
+      $d.append($t).appendTo($box);
+    });
+  }
+
+  function loadSpace() {
+    $('#zb-space-refresh').prop('disabled', true);
+    return ZFSB.call('space').done(function (r) {
+      if (!r.ok) { $('#zb-space-jobs').addClass('muted').text(r.error || 'Could not read snapshot space.'); return; }
+      space = r; renderSpace(); render();
+      $('#zb-space-when').text('updated ' + new Date().toLocaleTimeString());
+    }).fail(function () { $('#zb-space-jobs').addClass('muted').text('Could not read snapshot space.'); })
+      .always(function () { $('#zb-space-refresh').prop('disabled', false); });
+  }
+
   function refresh() {
     clearTimeout(timer);
     return ZFSB.call('jobs').done(function (r) {
       jobs = r.jobs || [];
       render();
       var busy = jobs.some(function (j) { return j.running; });
+      if (wasBusy && !busy) loadSpace();   // a run just finished: snapshots changed
+      wasBusy = busy;
       timer = setTimeout(refresh, busy ? 3000 : 20000);
     });
   }
@@ -261,7 +316,7 @@ Markdown="false"
   function del(j) {
     if (!confirm('Delete job "' + (j.cfg.NAME || j.id) + '"?\n\nIts schedule is removed. Existing snapshots are kept ' +
       '(they will no longer be pruned unless another job covers those datasets).')) return;
-    ZFSB.call('delete_job', { id: j.id }).done(refresh);
+    ZFSB.call('delete_job', { id: j.id }).done(function () { refresh(); loadSpace(); });
   }
 
   // ------------------------------------------------------------- editor
@@ -356,7 +411,7 @@ Markdown="false"
         $('#zb-output-text').text(problems.join('\n'));
         $('#zb-output').removeClass('hidden');
       }
-      refresh(); checkConflicts();
+      refresh(); checkConflicts(); loadSpace();
     }).always(function () { $('#zb-save').prop('disabled', false); });
   }
 
@@ -374,7 +429,8 @@ Markdown="false"
       ['HOURLY', 'DAILY', 'WEEKLY', 'MONTHLY', 'YEARLY'].forEach(function (k, i) { $('#zb-editor [name=' + k + ']').val(v[i]); });
       syncVisibility();
     });
-    refresh(); checkConflicts();
+    $('#zb-space-refresh').on('click', loadSpace);
+    refresh(); checkConflicts(); loadSpace();
   });
 })();
 </script>

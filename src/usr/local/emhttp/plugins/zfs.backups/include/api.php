@@ -214,6 +214,12 @@ switch ($action) {
   case 'conflicts':
     reply(['ok' => true, 'text' => zfsb(['conflicts'])]);
 
+  case 'space':
+    $out = zfsb(['space', '--json'], $rc);
+    $data = json_decode($out, true);
+    if ($rc !== 0 || !is_array($data)) fail('could not read snapshot space: '.trim($out), 500);
+    reply(['ok' => true] + $data);
+
   case 'get_convert':
     reply(['ok' => true, 'cfg' => read_cfg("$cfg_dir/convert.cfg") + array_map(fn($f) => $f[1], $CONVERT_FIELDS)]);
 

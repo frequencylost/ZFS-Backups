@@ -3,14 +3,14 @@
 <!DOCTYPE PLUGIN [
   <!ENTITY name      "zfs.backups">
   <!ENTITY author    "FrequencyLost">
-  <!ENTITY version   "2026.10.17b">
+  <!ENTITY version   "2026.11.27">
   <!ENTITY launch    "Settings/ZFSBackups">
   <!ENTITY gitURL    "https://raw.githubusercontent.com/frequencylost/ZFS-Backups/main">
   <!ENTITY pluginURL "&gitURL;/&name;.plg">
   <!ENTITY emhttp    "/usr/local/emhttp/plugins/&name;">
   <!ENTITY pkgPath   "/boot/config/plugins/&name;">
   <!ENTITY pkgName   "&name;-&version;-noarch-1.txz">
-  <!ENTITY pkgMD5    "fc8808db75fdeea8914cdf393889480d">
+  <!ENTITY pkgMD5    "24ee5e7e82b47cfced1666c039f97d9d">
 ]>
 
 <PLUGIN name="&name;"
@@ -24,6 +24,11 @@
 
 <CHANGES>
 ##ZFS Backups
+
+###2026.11.27
+- New "Space held by snapshots" on the Jobs tab: per dataset, per job and in total (each dataset's usedbysnapshots, which includes space several snapshots share, e.g. files deleted since the last two snapshots)
+- New "Snapshots hold" column in the job list
+- New command: zfsb space [--json]
 
 ###2026.10.17b
 - Dataset Conversion handles one folder at a time: only that folder's containers/VMs are stopped, and they are started again before the next folder
